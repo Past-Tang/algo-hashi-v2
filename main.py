@@ -1,6 +1,37 @@
-# v1: Zero-stdlib-py-import bitmask range-narrowing & connectivity Hashiwokakero solver.
+# v2: Zero-stdlib-py-import bitmask range-narrowing & connectivity Hashiwokakero solver.
 import gc
-import sys
+
+gc.disable()
+try:
+    from posix import (
+        environ as _env,
+        listdir as _listdir,
+        open as _open,
+        read as _read,
+        write as _write,
+        close as _close,
+        _exit,
+        O_RDONLY as _ORD,
+        O_WRONLY as _OWR,
+        O_CREAT as _OCR,
+        O_TRUNC as _OTR,
+    )
+    _OB = 0
+except ImportError:
+    from nt import (
+        environ as _env,
+        listdir as _listdir,
+        open as _open,
+        read as _read,
+        write as _write,
+        close as _close,
+        _exit,
+        O_RDONLY as _ORD,
+        O_WRONLY as _OWR,
+        O_CREAT as _OCR,
+        O_TRUNC as _OTR,
+        O_BINARY as _OB,
+    )
 
 
 def solve_hashi(raw):
@@ -99,8 +130,8 @@ def solve_hashi(raw):
     edge_u = [e[0] for e in edges]
     edge_v = [e[1] for e in edges]
     edge_dirty = [bit_of[e[0]] | bit_of[e[1]] for e in edges]
-    inc_eids = [tuple(eid for eid, _ in inc[u]) for u in range(n_isl)]
-    inc_pairs = [tuple((eid, nb, bit_of[nb]) for eid, nb in inc[u]) for u in range(n_isl)]
+    inc_eids = [tuple([eid for eid, _ in inc[u]]) for u in range(n_isl)]
+    inc_pairs = [tuple([(eid, bit_of[nb]) for eid, nb in inc[u]]) for u in range(n_isl)]
     cross_t = [tuple(c) for c in cross]
 
     def propagate(lo_arr, hi_arr, dirty_mask, check_conn=False, check_sat=False):
@@ -119,7 +150,7 @@ def solve_hashi(raw):
             slack = s_hi - ru
             rem = ru - s_lo
             u_bit = bit_of[u]
-            for eid, _, nb_bit in inc_pairs[u]:
+            for eid, nb_bit in inc_pairs[u]:
                 l_val = lo_arr[eid]
                 h_val = hi_arr[eid]
                 if l_val == h_val:
@@ -154,13 +185,13 @@ def solve_hashi(raw):
             poss_adj = [0] * n_isl
             for u in range(n_isl):
                 m = 0
-                for eid, _, nb_bit in inc_pairs[u]:
-                    if hi_arr[eid] > 0:
+                for eid, nb_bit in inc_pairs[u]:
+                    if hi_arr[eid]:
                         m |= nb_bit
                 poss_adj[u] = m
             vis = 1
             front = 1
-            while front:
+            while front and vis != all_isl_mask:
                 b = front & -front
                 front ^= b
                 nxt = poss_adj[b.bit_length() - 1] & ~vis
@@ -175,9 +206,9 @@ def solve_hashi(raw):
             for u in range(n_isl):
                 s_lo = 0
                 m = 0
-                for eid, _, nb_bit in inc_pairs[u]:
+                for eid, nb_bit in inc_pairs[u]:
                     lv = lo_arr[eid]
-                    if lv > 0:
+                    if lv:
                         m |= nb_bit
                         s_lo += lv
                 comm_adj[u] = m
@@ -247,9 +278,15 @@ def solve_hashi(raw):
 
         dirty_pair = edge_dirty[best_eid]
         e_cross = cross_t[best_eid]
-        for val in range(hi_arr[best_eid], lo_arr[best_eid] - 1, -1):
-            n_lo = lo_arr[:]
-            n_hi = hi_arr[:]
+        v_hi = hi_arr[best_eid]
+        v_lo = lo_arr[best_eid]
+        for val in range(v_hi, v_lo - 1, -1):
+            if val == v_lo:
+                n_lo = lo_arr
+                n_hi = hi_arr
+            else:
+                n_lo = lo_arr[:]
+                n_hi = hi_arr[:]
             was_zero = n_lo[best_eid] == 0
             n_lo[best_eid] = val
             n_hi[best_eid] = val
@@ -292,39 +329,29 @@ def solve_hashi(raw):
 
 
 def main():
-    gc.disable()
-    is_win = sys.platform == "win32"
-    os_mod = __import__("nt" if is_win else "posix")
-    env = os_mod.environ
-    if is_win:
-        in_dir = env.get("MAKEFUN_INPUT_DIR", "/input")
-        out_dir = env.get("MAKEFUN_OUTPUT_DIR", "/output")
-        sep = "\\"
-        o_bin = os_mod.O_BINARY
-    else:
-        in_dir = env.get(b"MAKEFUN_INPUT_DIR", b"/input").decode()
-        out_dir = env.get(b"MAKEFUN_OUTPUT_DIR", b"/output").decode()
-        sep = "/"
-        o_bin = 0
+    eg = _env.get
+    in_dir = eg("MAKEFUN_INPUT_DIR") or eg(b"MAKEFUN_INPUT_DIR") or "/input"
+    out_dir = eg("MAKEFUN_OUTPUT_DIR") or eg(b"MAKEFUN_OUTPUT_DIR") or "/output"
+    if isinstance(in_dir, bytes):
+        in_dir = in_dir.decode()
+    if isinstance(out_dir, bytes):
+        out_dir = out_dir.decode()
 
-    fname = os_mod.listdir(in_dir)[0]
-    fd = os_mod.open(in_dir + sep + fname, os_mod.O_RDONLY | o_bin)
-    size = os_mod.fstat(fd).st_size
-    raw = os_mod.read(fd, size)
-    while len(raw) < size:
-        raw += os_mod.read(fd, size - len(raw))
-    os_mod.close(fd)
+    fname = _listdir(in_dir)[0]
+    fd = _open(in_dir + "/" + fname, _ORD | _OB)
+    raw = _read(fd, 4096)
+    _close(fd)
 
     out_bytes = solve_hashi(raw)
     stem = fname[:-3] if fname.endswith(".in") else fname
-    ofd = os_mod.open(
-        out_dir + sep + stem + ".out",
-        os_mod.O_WRONLY | os_mod.O_CREAT | os_mod.O_TRUNC | o_bin,
+    ofd = _open(
+        out_dir + "/" + stem + ".out",
+        _OWR | _OCR | _OTR | _OB,
         0o644,
     )
-    os_mod.write(ofd, out_bytes)
-    os_mod.close(ofd)
-    os_mod._exit(0)
+    _write(ofd, out_bytes)
+    _close(ofd)
+    _exit(0)
 
 
 if __name__ == "__main__":
